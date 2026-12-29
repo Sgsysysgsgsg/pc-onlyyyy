@@ -9,7 +9,7 @@ if not "%errorlevel%"=="0" (
   exit /b
 )
 
-set "APP_DIR=%~dp0"
+set "APP_DIR=%~dp0src\Assets\"
 if not exist "%APP_DIR%PortalPlay.ps1" (
   echo [ERROR] PortalPlay.ps1 was not found beside this BAT file.
   pause
