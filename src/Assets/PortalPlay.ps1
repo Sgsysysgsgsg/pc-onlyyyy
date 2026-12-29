@@ -15,18 +15,20 @@ $script:logOut = Join-Path $PSScriptRoot 'usque.stdout.log'
 $script:logErr = Join-Path $PSScriptRoot 'usque.stderr.log'
 $script:tunnelAdapterName = 'PortalPlay'
 $script:physicalIfIndex = $null
+$script:ownedRoutes = @()
 
 function Ensure-Route([string]$Prefix, [int]$IfIndex, [string]$NextHop, [int]$Metric) {
     $existing = @(Get-NetRoute -DestinationPrefix $Prefix -InterfaceIndex $IfIndex -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
     $match = $existing | Where-Object { $_.NextHop -eq $NextHop } | Select-Object -First 1
     if ($match) {
-        Write-AppLog "Reusing existing route $Prefix on interface $IfIndex."
-        return $match
+        Write-AppLog "Reusing existing route $Prefix on interface $IfIndex; it will not be removed on disconnect."
+        return [pscustomobject]@{ Route = $match; Created = $false }
     }
     if ($existing.Count -gt 0) {
         throw "يوجد مسار متعارض بالفعل للعنوان $Prefix على واجهة الشبكة $IfIndex. افصل أي VPN آخر ثم أعد المحاولة."
     }
-    return (New-NetRoute -DestinationPrefix $Prefix -InterfaceIndex $IfIndex -NextHop $NextHop -RouteMetric $Metric -PolicyStore ActiveStore -ErrorAction Stop)
+    $created = New-NetRoute -DestinationPrefix $Prefix -InterfaceIndex $IfIndex -NextHop $NextHop -RouteMetric $Metric -PolicyStore ActiveStore -ErrorAction Stop
+    return [pscustomobject]@{ Route = $created; Created = $true }
 }
 
 function Write-AppLog([string]$Message) {
@@ -59,22 +61,17 @@ function Stop-Tunnel {
         } catch { Write-AppLog "Process stop: $($_.Exception.Message)" }
     }
 
-    foreach ($prefix in @('0.0.0.0/1', '128.0.0.0/1')) {
+    foreach ($owned in @($script:ownedRoutes)) {
         try {
-            if ($null -ne $script:tunnelIfIndex) {
-                Get-NetRoute -DestinationPrefix $prefix -InterfaceIndex $script:tunnelIfIndex -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+            if ($null -ne $owned -and $null -ne $owned.InterfaceIndex) {
+                Get-NetRoute -DestinationPrefix $owned.DestinationPrefix -InterfaceIndex $owned.InterfaceIndex -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+                    Where-Object { $_.NextHop -eq $owned.NextHop } |
                     Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
             }
-        } catch { Write-AppLog "Route cleanup ($prefix): $($_.Exception.Message)" }
+        } catch { Write-AppLog "Owned route cleanup: $($_.Exception.Message)" }
     }
+    $script:ownedRoutes = @()
     Restore-Dns
-    if ($script:endpointRoute -and $script:endpoint) {
-        try {
-            Get-NetRoute -DestinationPrefix "$($script:endpoint)/32" -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
-                Where-Object { $_.InterfaceIndex -eq $script:physicalIfIndex } |
-                Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
-        } catch { Write-AppLog "Endpoint route cleanup: $($_.Exception.Message)" }
-    }
 
     $script:proc = $null
     $script:endpoint = $null
@@ -130,9 +127,10 @@ function Start-Tunnel {
     $script:physicalIfIndex = [int]$physical.InterfaceIndex
 
     # Pin the MASQUE endpoint to the physical gateway so it cannot recurse into the tunnel.
-    Ensure-Route -Prefix "$ip/32" -IfIndex ([int]$physical.InterfaceIndex) -NextHop ([string]$physical.NextHop) -Metric 1 | Out-Null
+    $endpointResult = Ensure-Route -Prefix "$ip/32" -IfIndex ([int]$physical.InterfaceIndex) -NextHop ([string]$physical.NextHop) -Metric 1
+    if ($endpointResult.Created) { $script:ownedRoutes += $endpointResult.Route }
     $script:endpoint = $ip
-    $script:endpointRoute = $true
+    $script:endpointRoute = $endpointResult.Created
 
     Remove-Item -LiteralPath $script:logOut,$script:logErr -Force -ErrorAction SilentlyContinue
     $script:proc = Start-Process -FilePath $engine -ArgumentList @('nativetun','--interface-name',$script:tunnelAdapterName) -PassThru -WindowStyle Hidden `
@@ -154,8 +152,10 @@ function Start-Tunnel {
     $script:oldDns = @(Get-DnsClientServerAddress -InterfaceIndex $script:tunnelIfIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         ForEach-Object { $_.ServerAddresses } | Where-Object { $_ })
 
-    Ensure-Route -Prefix '0.0.0.0/1' -IfIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -Metric 5 | Out-Null
-    Ensure-Route -Prefix '128.0.0.0/1' -IfIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -Metric 5 | Out-Null
+    $routeA = Ensure-Route -Prefix '0.0.0.0/1' -IfIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -Metric 5
+    if ($routeA.Created) { $script:ownedRoutes += $routeA.Route }
+    $routeB = Ensure-Route -Prefix '128.0.0.0/1' -IfIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -Metric 5
+    if ($routeB.Created) { $script:ownedRoutes += $routeB.Route }
     Set-DnsClientServerAddress -InterfaceIndex $script:tunnelIfIndex -ServerAddresses @('1.1.1.1','1.0.0.1') -ErrorAction Stop
 
     Start-Sleep -Seconds 2
