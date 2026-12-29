@@ -1,0 +1,29 @@
+name: Build PortalPlay Windows EXE
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths: [ "src/**", ".github/workflows/windows.yml" ]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Validate required engine assets
+        shell: pwsh
+        run: |
+          if (!(Test-Path "src/Assets/PortalPlay.ps1")) { throw "Missing PortalPlay.ps1" }
+          if (!(Test-Path "src/Assets/usque.exe")) { throw "Missing usque.exe. Add the verified x64 engine binary to src/Assets/usque.exe." }
+          if (!(Test-Path "src/Assets/wintun.dll")) { throw "Missing AMD64 Wintun DLL." }
+      - name: Publish single-file EXE
+        run: dotnet publish src/PortalPlay.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortalPlay-Windows-x64
+          path: artifacts/PortalPlay.exe
+          if-no-files-found: error
