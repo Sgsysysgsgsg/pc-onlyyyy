@@ -15,7 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets\\PortalPlay.ps1" />
-    <EmbeddedResource Include="Assets\\usque.exe" Condition="Exists('Assets\\usque.exe')" />
-    <EmbeddedResource Include="Assets\\wintun.dll" Condition="Exists('Assets\\wintun.dll')" />
+    <EmbeddedResource Include="Assets\\usque.exe" />
+    <EmbeddedResource Include="Assets\\wintun.dll" />
   </ItemGroup>
 </Project>
