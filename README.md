@@ -1,11 +1,21 @@
 # Portal Play — Windows x64
 
-This package contains the Windows single-file launcher project and the supplied x64 engine/Wintun assets.
+Run `PortalPlay.bat` from the repository root. It requests administrator permission, then launches the existing one-button PowerShell/WPF interface using the bundled runtime files in `src/Assets`.
 
-## Build
-Push these files to `Sgsysysgsgsg/pc-onlyyyy` on `main`, then open Actions → Build PortalPlay Windows EXE → Run workflow. Download the `PortalPlay-Windows-x64` artifact after a successful run.
+Required files:
+- `src/Assets/PortalPlay.ps1`
+- `src/Assets/usque.exe` (x64)
+- `src/Assets/wintun.dll` (AMD64 / x64)
 
-## Important security note
-The launcher currently embeds the PowerShell UI script and extracts it under `%LOCALAPPDATA%\\PortalPlay` at runtime before starting it hidden. This removes loose script files from the distribution folder but does not provide strong source-code protection; a user with access to the machine can inspect the extracted script. A true compiled rewrite of the tunnel/UI logic is required for stronger protection.
+The BAT file is only a launcher; the connection engine and network configuration are still handled by the PowerShell script. Smart App Control or organizational security policy may still block downloaded scripts or executables. Do not disable Windows security protections to run this package.
 
-No `config.json`, private key, or access token is included. Registration creates local credentials on first connection.
+## First connection
+If `config.json` is absent, the app starts the engine's interactive registration flow. Registration creates local credentials. Do not share `config.json`: it contains private connection credentials.
+
+## Logs
+Runtime logs are written beside the engine under `src/Assets`:
+- `portalplay.log`
+- `usque.stdout.log`
+- `usque.stderr.log`
+
+The Connected state is shown only after the tunnel trace check succeeds. A successful launch alone does not guarantee that the VPN works on every Windows device.
