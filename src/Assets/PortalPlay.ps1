@@ -16,6 +16,7 @@ $script:logErr = Join-Path $PSScriptRoot 'usque.stderr.log'
 $script:tunnelAdapterName = 'PortalPlay'
 $script:physicalIfIndex = $null
 $script:ownedRoutes = @()
+$script:createdAdapterPnpId = $null
 
 function Ensure-Route([string]$Prefix, [int]$IfIndex, [string]$NextHop, [int]$Metric) {
     $existing = @(Get-NetRoute -DestinationPrefix $Prefix -InterfaceIndex $IfIndex -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
@@ -70,8 +71,18 @@ function Stop-Tunnel {
             }
         } catch { Write-AppLog "Owned route cleanup: $($_.Exception.Message)" }
     }
-    $script:cleanupRoutes = @()
+    $script:ownedRoutes = @()
     Restore-Dns
+
+    # Remove only the Wintun device created during this connection.
+    if (-not [string]::IsNullOrWhiteSpace($script:createdAdapterPnpId)) {
+        try {
+            $pnpId = $script:createdAdapterPnpId
+            $null = & pnputil.exe /remove-device $pnpId 2>&1
+            Write-AppLog "Removed this session's Wintun device: $pnpId"
+        } catch { Write-AppLog "Wintun device cleanup: $($_.Exception.Message)" }
+    }
+    $script:createdAdapterPnpId = $null
 
     $script:proc = $null
     $script:endpoint = $null
@@ -132,6 +143,11 @@ function Start-Tunnel {
     $script:endpoint = $ip
     $script:endpointRoute = $endpointResult.Created
 
+    $existingPnpIds = @(
+        Get-NetAdapter -ErrorAction SilentlyContinue |
+        ForEach-Object { [string]$_.PnpDeviceID } |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
     Remove-Item -LiteralPath $script:logOut,$script:logErr -Force -ErrorAction SilentlyContinue
     $script:proc = Start-Process -FilePath $engine -ArgumentList @('nativetun','--interface-name',$script:tunnelAdapterName) -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $script:logOut -RedirectStandardError $script:logErr
@@ -143,8 +159,23 @@ function Start-Tunnel {
             $code = $script:proc.ExitCode
             throw "محرك النفق توقف (exit code: $code). راجع usque.stderr.log و usque.stdout.log."
         }
-        $adapter = Get-NetAdapter -Name $script:tunnelAdapterName -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up' | Select-Object -First 1
-        if ($adapter) { break }
+        $adapter = Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.Status -eq 'Up' -and
+                $_.InterfaceDescription -match 'Wintun|WireGuard' -and
+                ([string]$_.PnpDeviceID) -notin $existingPnpIds
+            } |
+            Select-Object -First 1
+        if (-not $adapter) {
+            $adapter = Get-NetAdapter -Name $script:tunnelAdapterName -ErrorAction SilentlyContinue |
+                Where-Object Status -eq 'Up' | Select-Object -First 1
+        }
+        if ($adapter) {
+            if ([string]$adapter.PnpDeviceID -and ([string]$adapter.PnpDeviceID) -notin $existingPnpIds) {
+                $script:createdAdapterPnpId = [string]$adapter.PnpDeviceID
+            }
+            break
+        }
     }
     if (-not $adapter) { throw 'انتهت مهلة انتظار واجهة Portal Play الافتراضية. لم يتم تفعيل الاتصال.' }
     $script:tunnelIfIndex = [int]$adapter.ifIndex
