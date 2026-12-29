@@ -15,7 +15,7 @@ $script:logOut = Join-Path $PSScriptRoot 'usque.stdout.log'
 $script:logErr = Join-Path $PSScriptRoot 'usque.stderr.log'
 $script:tunnelAdapterName = 'PortalPlay'
 $script:physicalIfIndex = $null
-$script:ownedRoutes = @()
+$script:cleanupRoutes = @()
 
 function Ensure-Route([string]$Prefix, [int]$IfIndex, [string]$NextHop, [int]$Metric) {
     $existing = @(Get-NetRoute -DestinationPrefix $Prefix -InterfaceIndex $IfIndex -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
@@ -51,7 +51,7 @@ function Restore-Dns {
 }
 
 function Stop-Tunnel {
-    # Stop the engine first, then remove only routes created by this app.
+    # Stop the engine first, then remove every exact route Portal Play used (created or reused).
     if ($script:proc) {
         try {
             if (-not $script:proc.HasExited) {
@@ -61,7 +61,7 @@ function Stop-Tunnel {
         } catch { Write-AppLog "Process stop: $($_.Exception.Message)" }
     }
 
-    foreach ($owned in @($script:ownedRoutes)) {
+    foreach ($owned in @($script:cleanupRoutes)) {
         try {
             if ($null -ne $owned -and $null -ne $owned.InterfaceIndex) {
                 Get-NetRoute -DestinationPrefix $owned.DestinationPrefix -InterfaceIndex $owned.InterfaceIndex -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
@@ -70,7 +70,7 @@ function Stop-Tunnel {
             }
         } catch { Write-AppLog "Owned route cleanup: $($_.Exception.Message)" }
     }
-    $script:ownedRoutes = @()
+    $script:cleanupRoutes = @()
     Restore-Dns
 
     $script:proc = $null
@@ -128,7 +128,7 @@ function Start-Tunnel {
 
     # Pin the MASQUE endpoint to the physical gateway so it cannot recurse into the tunnel.
     $endpointResult = Ensure-Route -Prefix "$ip/32" -IfIndex ([int]$physical.InterfaceIndex) -NextHop ([string]$physical.NextHop) -Metric 1
-    if ($endpointResult.Created) { $script:ownedRoutes += $endpointResult.Route }
+    $script:cleanupRoutes += $endpointResult.Route
     $script:endpoint = $ip
     $script:endpointRoute = $endpointResult.Created
 
@@ -153,9 +153,9 @@ function Start-Tunnel {
         ForEach-Object { $_.ServerAddresses } | Where-Object { $_ })
 
     $routeA = Ensure-Route -Prefix '0.0.0.0/1' -IfIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -Metric 5
-    if ($routeA.Created) { $script:ownedRoutes += $routeA.Route }
+    $script:cleanupRoutes += $routeA.Route
     $routeB = Ensure-Route -Prefix '128.0.0.0/1' -IfIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -Metric 5
-    if ($routeB.Created) { $script:ownedRoutes += $routeB.Route }
+    $script:cleanupRoutes += $routeB.Route
     Set-DnsClientServerAddress -InterfaceIndex $script:tunnelIfIndex -ServerAddresses @('1.1.1.1','1.0.0.1') -ErrorAction Stop
 
     Start-Sleep -Seconds 2
