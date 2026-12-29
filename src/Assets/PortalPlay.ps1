@@ -14,6 +14,20 @@ $script:oldDns = $null
 $script:logOut = Join-Path $PSScriptRoot 'usque.stdout.log'
 $script:logErr = Join-Path $PSScriptRoot 'usque.stderr.log'
 $script:tunnelAdapterName = 'PortalPlay'
+$script:physicalIfIndex = $null
+
+function Ensure-Route([string]$Prefix, [int]$IfIndex, [string]$NextHop, [int]$Metric) {
+    $existing = @(Get-NetRoute -DestinationPrefix $Prefix -InterfaceIndex $IfIndex -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
+    $match = $existing | Where-Object { $_.NextHop -eq $NextHop } | Select-Object -First 1
+    if ($match) {
+        Write-AppLog "Reusing existing route $Prefix on interface $IfIndex."
+        return $match
+    }
+    if ($existing.Count -gt 0) {
+        throw "يوجد مسار متعارض بالفعل للعنوان $Prefix على واجهة الشبكة $IfIndex. افصل أي VPN آخر ثم أعد المحاولة."
+    }
+    return (New-NetRoute -DestinationPrefix $Prefix -InterfaceIndex $IfIndex -NextHop $NextHop -RouteMetric $Metric -PolicyStore ActiveStore -ErrorAction Stop)
+}
 
 function Write-AppLog([string]$Message) {
     Add-Content -LiteralPath (Join-Path $PSScriptRoot 'portalplay.log') -Value "[$(Get-Date -Format o)] $Message"
@@ -116,7 +130,7 @@ function Start-Tunnel {
     $script:physicalIfIndex = [int]$physical.InterfaceIndex
 
     # Pin the MASQUE endpoint to the physical gateway so it cannot recurse into the tunnel.
-    New-NetRoute -DestinationPrefix "$ip/32" -InterfaceIndex $physical.InterfaceIndex -NextHop $physical.NextHop -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+    Ensure-Route -Prefix "$ip/32" -IfIndex ([int]$physical.InterfaceIndex) -NextHop ([string]$physical.NextHop) -Metric 1 | Out-Null
     $script:endpoint = $ip
     $script:endpointRoute = $true
 
@@ -140,8 +154,8 @@ function Start-Tunnel {
     $script:oldDns = @(Get-DnsClientServerAddress -InterfaceIndex $script:tunnelIfIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         ForEach-Object { $_.ServerAddresses } | Where-Object { $_ })
 
-    New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -RouteMetric 5 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
-    New-NetRoute -DestinationPrefix '128.0.0.0/1' -InterfaceIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -RouteMetric 5 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+    Ensure-Route -Prefix '0.0.0.0/1' -IfIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -Metric 5 | Out-Null
+    Ensure-Route -Prefix '128.0.0.0/1' -IfIndex $script:tunnelIfIndex -NextHop '0.0.0.0' -Metric 5 | Out-Null
     Set-DnsClientServerAddress -InterfaceIndex $script:tunnelIfIndex -ServerAddresses @('1.1.1.1','1.0.0.1') -ErrorAction Stop
 
     Start-Sleep -Seconds 2
