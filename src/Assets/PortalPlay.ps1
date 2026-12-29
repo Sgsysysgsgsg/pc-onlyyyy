@@ -13,6 +13,7 @@ $script:splitRoutes = @()
 $script:oldDns = $null
 $script:logOut = Join-Path $PSScriptRoot 'usque.stdout.log'
 $script:logErr = Join-Path $PSScriptRoot 'usque.stderr.log'
+$script:tunnelAdapterName = 'PortalPlay'
 
 function Write-AppLog([string]$Message) {
     Add-Content -LiteralPath (Join-Path $PSScriptRoot 'portalplay.log') -Value "[$(Get-Date -Format o)] $Message"
@@ -120,7 +121,7 @@ function Start-Tunnel {
     $script:endpointRoute = $true
 
     Remove-Item -LiteralPath $script:logOut,$script:logErr -Force -ErrorAction SilentlyContinue
-    $script:proc = Start-Process -FilePath $engine -ArgumentList 'nativetun' -PassThru -WindowStyle Hidden `
+    $script:proc = Start-Process -FilePath $engine -ArgumentList @('nativetun','--interface-name',$script:tunnelAdapterName) -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $script:logOut -RedirectStandardError $script:logErr
 
     $adapter = $null
@@ -130,10 +131,10 @@ function Start-Tunnel {
             $code = $script:proc.ExitCode
             throw "محرك النفق توقف (exit code: $code). راجع usque.stderr.log و usque.stdout.log."
         }
-        $adapter = Get-NetAdapter -Name 'usque' -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up' | Select-Object -First 1
+        $adapter = Get-NetAdapter -Name $script:tunnelAdapterName -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up' | Select-Object -First 1
         if ($adapter) { break }
     }
-    if (-not $adapter) { throw 'انتهت مهلة انتظار واجهة usque. لم يتم تفعيل الاتصال.' }
+    if (-not $adapter) { throw 'انتهت مهلة انتظار واجهة Portal Play الافتراضية. لم يتم تفعيل الاتصال.' }
     $script:tunnelIfIndex = [int]$adapter.ifIndex
 
     $script:oldDns = @(Get-DnsClientServerAddress -InterfaceIndex $script:tunnelIfIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
